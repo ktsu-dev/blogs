@@ -136,7 +136,11 @@ function Get-BlogPostMetadata {
     )
     
     try {
-        $content = Get-Content -Path $FilePath -Raw
+        # Posts are UTF-8 without a BOM. Windows PowerShell 5.1, which rebuild-blog.bat runs, reads a
+        # BOM-less file in the ANSI code page unless told otherwise, so an em dash in a title came out
+        # as "â€”" and was written into README.md that way (ktsu-dev/blogs#7). -Encoding UTF8 reads
+        # UTF-8 on 5.1 and 7+ alike, and still accepts a file that has a BOM.
+        $content = Get-Content -LiteralPath $FilePath -Raw -Encoding UTF8
         
         # The frontmatter opens and closes with a line that is exactly --- (trailing white space and
         # the \r of a CRLF line allowed). Searching for the first --- after the opening one found a
