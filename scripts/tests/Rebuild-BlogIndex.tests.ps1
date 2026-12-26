@@ -37,7 +37,7 @@ function New-Fixture {
             'author: "Test Author"'
             "created: $($post.created)"
             "status: $($post.status)"
-            "description: `"Description of $($post.title)`""
+            "description: `"$(if ($post.description) { $post.description } else { "Description of $($post.title)" })`""
             "categories: [`"$($post.category)`"]"
             "tags: [`"$($post.tag)`"]"
             "slug: `"$($post.slug)`""
@@ -46,7 +46,8 @@ function New-Fixture {
             'Body text.'
         ) -join "`n"
 
-        Set-Content -LiteralPath (Join-Path $blog "$($post.slug).md") -Value $frontmatter
+        # Written as UTF-8 with no BOM, as the posts in content/blog are, whatever the edition's default.
+        [System.IO.File]::WriteAllText((Join-Path $blog "$($post.slug).md"), $frontmatter, [System.Text.UTF8Encoding]::new($false))
     }
 
     return $root
@@ -54,9 +55,9 @@ function New-Fixture {
 
 function New-Post {
     param([string]$Slug, [string]$Title, [string]$Created, [string]$Status = 'published',
-        [string]$Category = 'Development', [string]$Tag = 'csharp')
+        [string]$Category = 'Development', [string]$Tag = 'csharp', [string]$Description = '')
 
-    return @{ slug = $Slug; title = $Title; created = $Created; status = $Status; category = $Category; tag = $Tag }
+    return @{ slug = $Slug; title = $Title; created = $Created; status = $Status; category = $Category; tag = $Tag; description = $Description }
 }
 
 # The script is run as a child process rather than dot-sourced, for two reasons: it is how every
@@ -591,6 +592,35 @@ Assert-Case -Name 'a --- inside a frontmatter value does not end the frontmatter
         }
         if ($readme -notmatch '\*\*Total Posts:\*\* 2') {
             return 'the index did not report 2 posts'
+        }
+        return $null
+    }
+    finally {
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+}
+
+# ktsu-dev/blogs#7: rebuild-blog.bat runs Windows PowerShell 5.1, whose Get-Content reads a file with
+# no BOM in the ANSI code page, so an em dash came out as "â€”" and was written into README.md that
+# way. pwsh 7 reads UTF-8 by default, so the run below gives Get-Content a Latin-1 default, as 5.1's
+# Windows-1252 would be, and the script has to name the encoding it reads posts in to get past it.
+Assert-Case -Name 'non-ASCII frontmatter reaches the index unchanged when the default encoding is not UTF-8' -Body {
+    $title = "Caf$([char]0x00E9) notes"
+    $description = "Hooks $([char]0x2014) for large files"
+    $root = New-Fixture -Posts @(
+        (New-Post -Slug 'alpha' -Title $title -Created '2025-07-18' -Description $description)
+    )
+    try {
+        $command = "`$PSDefaultParameterValues['Get-Content:Encoding'] = [System.Text.Encoding]::Latin1; & '$($script:Script)' -Path '$root'"
+        & $script:Pwsh -NoProfile -Command $command *>$null
+        if ($LASTEXITCODE -ne 0) {
+            return "the script exited with $LASTEXITCODE"
+        }
+        $readme = [System.IO.File]::ReadAllText((Join-Path $root 'README.md'), [System.Text.Encoding]::UTF8)
+        foreach ($expected in @($title, $description)) {
+            if (-not $readme.Contains($expected)) {
+                return "the index is missing [$expected]"
+            }
         }
         return $null
     }
